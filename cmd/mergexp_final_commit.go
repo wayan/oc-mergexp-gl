@@ -1,14 +1,12 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/wayan/mergeexp/gitdir"
 )
 
-func MergexpFinalCommit(ctx context.Context, wd *gitdir.Dir, shaExp string) error {
-	var err error
+func MergexpFinalCommit(wd *gitdir.Dir, shaExp string) error {
 	var commitsNotIncluded string
 
 	// test if remote branch exists
@@ -23,26 +21,15 @@ func MergexpFinalCommit(ctx context.Context, wd *gitdir.Dir, shaExp string) erro
 		commitsNotIncluded = fmt.Sprintf("Differential commits cannot be found, %q does not exist so far", Experimental)
 	}
 
-	message := fmt.Sprintf("Experimental merge")
-	if true {
-		// OCP specific :-(
-		message = message + " NOTESTS"
-	}
-	message = message + "\n\n"
-
 	out, err := wd.Command("git", "log", "--oneline", "--first-parent", shaExp+"..").Output()
 	if err != nil {
 		return err
 	}
 
-	message = message + string(out) + "\n\n" +
-		fmt.Sprintf("Commit(s) included in this merge not present in last %q branch:",
-			Experimental,
-		) +
-		"\n\n" + commitsNotIncluded
+	// OCP specific :-(
+	message := "Experimental merge NOTESTS\n\n" + string(out) + "\n\n" +
+		fmt.Sprintf("Commit(s) included in this merge not present in last %q branch:\n\n", Experimental) +
+		commitsNotIncluded
 
-	if err := wd.Command("git", "commit", "--allow-empty", "--message", message).Run(); err != nil {
-		return err
-	}
-	return nil
+	return wd.Command("git", "commit", "--allow-empty", "--message", message).Run()
 }

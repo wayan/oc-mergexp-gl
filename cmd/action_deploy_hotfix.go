@@ -15,6 +15,11 @@ import (
 	"github.com/wayan/oc-mergexp-gl/cmd/flags"
 )
 
+var (
+	omctrRe    = regexp.MustCompile(`(?m)^(OMCTR-.*)$`)
+	mergeReqRe = regexp.MustCompile(`See merge request ((\w+/.*?)!(\d+))`)
+)
+
 // deployHotfixReleaseMessage creates new empty commit with changes from previous release
 func deployHotfixReleaseMessage(gd *gitdir.Dir, newRelease, prevRelease, newTag string) (string, error) {
 	cmd := gd.Command("git", "log", "--merges", `--pretty=format:%x00%h%x00%s%x00%B%x00`, prevRelease+".."+newRelease)
@@ -22,31 +27,28 @@ func deployHotfixReleaseMessage(gd *gitdir.Dir, newRelease, prevRelease, newTag 
 	if err != nil {
 		return "", err
 	}
-	var result = fmt.Sprintf("Release %s\n\nChangelog:\n", newTag)
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Release %s\n\nChangelog:\n", newTag)
 	for parts := strings.Split(string(out), "\x00"); len(parts) >= 4; parts = parts[4:] {
 		// index 0 is ignored it is either empty string or new line
 		if line := deployHotfixReleaseMessageLine(parts[1], parts[2], parts[3]); line != "" {
-			result += line + "\n"
+			fmt.Fprintln(&sb, line)
 		}
 	}
-	return result, nil
+	return sb.String(), nil
 }
 
 func deployHotfixReleaseMessageLine(hash, subject, body string) string {
 	// if there is line starting with OMCTR- we use it as subject
-	if matches := regexp.MustCompile(`(?m)^(OMCTR-.*)$`).FindStringSubmatch(body); matches != nil {
+	if matches := omctrRe.FindStringSubmatch(body); matches != nil {
 		subject = matches[1]
 	}
 
-	if matches := regexp.MustCompile(`See merge request ((\w+/.*?)!(\d+))`).FindStringSubmatch(body); matches != nil {
+	if matches := mergeReqRe.FindStringSubmatch(body); matches != nil {
 		const baseUrl = "https://gitlab.services.itc.st.sk"
-
-		mr := matches[1]
-		part := matches[2]
-		mrid := matches[3]
-		//		* 28e6b06f4 OMCTR-14357: HOTFIX - zakládání GP do PK - xml set [b2btmcz/gts-ocp!35] https://gitlab.services.itc.st.sk/b2btmcz/gts-ocp/-/merge_requests/35
-		url := fmt.Sprintf("%s/%s/-/merge_requests/%s", baseUrl, part, mrid)
-		return fmt.Sprintf("* %s %s [%s] %s", hash, subject, mr, url)
+		//	* 28e6b06f4 OMCTR-14357: HOTFIX - zakládání GP do PK - xml set [b2btmcz/gts-ocp!35] https://gitlab.services.itc.st.sk/b2btmcz/gts-ocp/-/merge_requests/35
+		url := fmt.Sprintf("%s/%s/-/merge_requests/%s", baseUrl, matches[2], matches[3])
+		return fmt.Sprintf("* %s %s [%s] %s", hash, subject, matches[1], url)
 	}
 	// without merge request
 	return fmt.Sprintf("* %s %s", hash, subject)
@@ -143,26 +145,36 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 		// harmonization of develop branch, merging second parent of the original masterSHA
 		// works for OCP only
 		if developBranch := cmd.String(flags.DevelopBranch); developBranch != "" {
-			if err := harmonizeDevelop(ctx, gd, sshURL, origMasterSHA, developBranch); err != nil {
+			if err := harmonizeDevelop(gd, sshURL, origMasterSHA, developBranch); err != nil {
 				return err
 			}
 		}
 	}
 
-	// pushing to production
-	productionURL := cmd.String(flags.ProductionURL)
+	// pushing to production branch for deploy
+	// OCP pushes to sshURL productionBranch
+	// Cow pushes to productionURL (different from sshURL)
 	productionBranch := cmd.String(flags.ProductionBranch)
-	if err := gd.Command("git", "push", productionURL, tag.String()).Run(); err != nil {
-		return err
-	}
-	if err := gd.Command("git", "push", productionURL, masterSHA+":"+"refs/heads/"+productionBranch).Run(); err != nil {
-		return err
+	refspec := masterSHA + ":refs/heads/" + productionBranch
+	if productionURL := cmd.String(flags.ProductionURL); productionURL != "" {
+		// cow
+		if err := gd.Command("git", "push", productionURL, tag.String()).Run(); err != nil {
+			return err
+		}
+		if err := gd.Command("git", "push", productionURL, refspec).Run(); err != nil {
+			return err
+		}
+	} else {
+		// ocp - tags were already pushed
+		if err := gd.Command("git", "push", sshURL, refspec).Run(); err != nil {
+			return err
+		}
 	}
 
 	return nil
 }
 
-func harmonizeDevelop(ctx context.Context, gd *gitdir.Dir, sshURL, masterSHA, developBranch string) error {
+func harmonizeDevelop(gd *gitdir.Dir, sshURL, masterSHA, developBranch string) error {
 	// fetching HEAD^2
 	out, err := gd.Command("git", "rev-parse", "--verify", "-q", masterSHA+"^2").Output()
 	if err != nil {
@@ -170,9 +182,12 @@ func harmonizeDevelop(ctx context.Context, gd *gitdir.Dir, sshURL, masterSHA, de
 	}
 	secondParentSHA := strings.TrimSpace(string(out))
 	developSHA, err := git.LsRemote(gd, sshURL, developBranch)
+	if err != nil {
+		return fmt.Errorf("ls-remote %s: %w", developBranch, err)
+	}
 
 	// fetching the tag
-	if gd.Command("git", "fetch", sshURL, developSHA).Run(); err != nil {
+	if err := gd.Command("git", "fetch", sshURL, developSHA).Run(); err != nil {
 		return err
 	}
 	slog.Info("secondParent", "sha", secondParentSHA)

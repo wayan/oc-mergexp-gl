@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/urfave/cli/v3"
 	"github.com/wayan/oc-mergexp-gl/cmd/flags"
@@ -12,7 +13,7 @@ import (
 func (s System) CliMergexp() (*cli.Command, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("error getting home directory: %v", err)
+		return nil, fmt.Errorf("getting home directory: %w", err)
 	}
 
 	// building flags
@@ -22,7 +23,7 @@ func (s System) CliMergexp() (*cli.Command, error) {
 		&cli.StringFlag{
 			Name:    flags.Workdir,
 			Usage:   "The directory with git repo where the branch is built.",
-			Value:   homeDir + ocpCowValue(s, "/.ocp-mergexp", "/.cow-mergexp"),
+			Value:   filepath.Join(homeDir, ocpCowValue(s, ".ocp-mergexp", ".cow-mergexp")),
 			Sources: cli.EnvVars(varPrefix + "DIR"),
 		},
 		&cli.StringFlag{
@@ -59,30 +60,25 @@ func (s System) CliMergexp() (*cli.Command, error) {
 			Value:   findDefaultDeployKey(),
 			Sources: cli.EnvVars(varPrefix + "DEPLOY_KEY"),
 		},
-		&cli.StringFlag{
-			Name:  flags.Test1URL,
-			Usage: "URL of TEST1 environment",
-			Value: ocpCowValue(s, OCPTest1URL, CowTest1URL),
+		&cli.BoolFlag{
+			Name:  flags.NoDeploy,
+			Usage: "Skips deployment, only builds experimental",
 		},
 	}
-
-	if s == OCP {
+	if s == Cow {
 		flgs = append(flgs,
 			&cli.StringFlag{
-				Name:  flags.Test2URL,
-				Usage: "URL of TEST2 environment",
-				Value: OCPTest2URL,
-			},
-		)
+				Name:  flags.Test1URL,
+				Usage: "URL of TEST1 environment",
+				Value: CowTest1URL,
+			})
 	}
 
 	return &cli.Command{
-		Version:        Version,
-		Name:           serviceName,
-		Usage:          "building and deploying experimental branch from GitLabl merge requests",
-		Flags:          flgs,
-		DefaultCommand: "build",
-		Action:         ActionMergexp,
+		Version: Version,
+		Name:    serviceName,
+		Usage:   "building and deploying experimental branch from GitLabl merge requests",
+		Flags:   flgs,
+		Action:  ActionMergexp,
 	}, nil
-
 }

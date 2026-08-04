@@ -9,12 +9,12 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-func Run(cli *cli.Command, err error) {
+func Run(cmd *cli.Command, err error) {
 	if err != nil {
-		slog.Error("building cli failed: %", err.Error(), "exitCode", 1)
+		slog.Error("building cli failed", "error", err, "exitCode", 1)
 		os.Exit(1)
 	}
-	if err := cli.Run(context.Background(), os.Args); err != nil {
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
 		slog.Error(err.Error(), "exitCode", 1)
 		os.Exit(1)
 	}

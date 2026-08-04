@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/urfave/cli/v3"
 	"github.com/wayan/oc-mergexp-gl/cmd/flags"
@@ -11,7 +12,7 @@ import (
 func (s System) CliDeployHotfix() (*cli.Command, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("error getting home directory: %v", err)
+		return nil, fmt.Errorf("getting home directory: %w", err)
 	}
 
 	// building flags
@@ -21,7 +22,7 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 		&cli.StringFlag{
 			Name:    flags.Workdir,
 			Usage:   "The directory with git repo where the actions are run",
-			Value:   homeDir + ocpCowValue(s, "/.ocp-deployhotfix", "/.cow-deployhotfix"),
+			Value:   filepath.Join(homeDir, ocpCowValue(s, ".ocp-deployhotfix", ".cow-deployhotfix")),
 			Sources: cli.EnvVars(varPrefix + "DIR"),
 		},
 		&cli.StringFlag{
@@ -31,22 +32,20 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 			Sources: cli.EnvVars(varPrefix + "GITLAB_SSHURL"),
 		},
 		&cli.StringFlag{
-			Name:    flags.ProductionURL,
-			Usage:   "SSH URL to production environment",
-			Value:   ocpCowValue(s, OCPProdURL, CowProdURL),
-			Sources: cli.EnvVars(varPrefix + "PRODUCTION_URL"),
-		},
-		&cli.StringFlag{
 			Name:    flags.ProductionBranch,
 			Usage:   "branch on remote repo to push to",
 			Value:   ocpCowValue(s, OCPProductionBranch, CowProductionBranch),
 			Sources: cli.EnvVars(varPrefix + "PRODUCTION_BRANCH"),
 		},
 	}
-
-	if s == OCP {
-		flgs = append(
-			flgs,
+	if s == Cow {
+		flgs = append(flgs,
+			&cli.StringFlag{
+				Name:    flags.ProductionURL,
+				Usage:   "SSH URL to production environment",
+				Value:   CowProdURL,
+				Sources: cli.EnvVars(varPrefix + "PRODUCTION_URL"),
+			},
 			&cli.StringFlag{
 				Name:  flags.DevelopBranch,
 				Usage: "into this branch we merge the second parent of master",
@@ -63,5 +62,4 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 		DefaultCommand: "build",
 		Action:         ActionDeployHotfix,
 	}, nil
-
 }

@@ -1,6 +1,9 @@
 package cmd
 
-import "os"
+import (
+	"os"
+	"path/filepath"
+)
 
 // returns path of default deployment key
 func findDefaultDeployKey() string {
@@ -9,7 +12,7 @@ func findDefaultDeployKey() string {
 		return ""
 	}
 
-	path := homeDir + "/.ssh/" + OCPDeploymentKeyName
+	path := filepath.Join(homeDir, ".ssh", OCPDeploymentKeyName)
 	if _, err := os.Stat(path); err != nil {
 		return ""
 	}

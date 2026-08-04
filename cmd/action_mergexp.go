@@ -18,14 +18,11 @@ import (
 	"github.com/wayan/oc-mergexp-gl/cmd/flags"
 )
 
-func buildResty(cmd *cli.Command) (*resty.Client, error) {
-	rc := resty.New()
-	rc.SetBaseURL(cmd.String(flags.GitLabAPIURL))
-	rc.SetHeader("PRIVATE-TOKEN", cmd.String(flags.PrivateToken))
-	rc.SetTLSClientConfig(&tls.Config{
-		InsecureSkipVerify: true, // WARNING: Do NOT use in production unless you know the risks!
-	})
-	return rc, nil
+func buildResty(cmd *cli.Command) *resty.Client {
+	return resty.New().
+		SetBaseURL(cmd.String(flags.GitLabAPIURL)).
+		SetHeader("PRIVATE-TOKEN", cmd.String(flags.PrivateToken)).
+		SetTLSClientConfig(&tls.Config{InsecureSkipVerify: true})
 }
 
 func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
@@ -55,10 +52,7 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	rc, err := buildResty(cmd)
-	if err != nil {
-		return err
-	}
+	rc := buildResty(cmd)
 
 	gc := gitlab.NewClient(rc)
 	targetProjectID := cmd.Int(flags.TargetProjectID)
@@ -69,15 +63,9 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 
 	if idsToSkip := cmd.IntSlice(flags.SkipMergeRequests); len(idsToSkip) > 0 {
 		slog.Info("skipping", "idsToSkip", idsToSkip)
-		skipped := func(mr gitlab.MergeRequest) bool {
-			for _, id := range idsToSkip {
-				if id == mr.ID {
-					return true
-				}
-			}
-			return false
-		}
-		mrs = slices.DeleteFunc(mrs, skipped)
+		mrs = slices.DeleteFunc(mrs, func(mr gitlab.MergeRequest) bool {
+			return slices.Contains(idsToSkip, mr.ID)
+		})
 	}
 
 	slog.Info("Merging pull requests")
@@ -96,6 +84,9 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	// GIT_SSH_COMMAND must be at the end of the settings
 	// when run go run the GIT_SSH_COMMAND is already set as GIT_SSH_COMMAND=ssh -o ControlMaster=no -o BatchMode=yes
 	gdFetch, err := gitdir.New(workdir)
+	if err != nil {
+		return fmt.Errorf("creating fetch workdir: %w", err)
+	}
 	gdFetch.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -o ControlMaster=no -o BatchMode=yes -o IdentitiesOnly=yes -i "+deployKey)
 	if err := fetchSHA(gdFetch, sshURL, sha); err != nil {
 		return err
@@ -105,20 +96,16 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
+	mergeRefs := make([]merger.MergeRef, 0, len(mrs))
 	for _, mr := range mrs {
 		if err := FetchMergeRequest(ctx, gc, gdFetch, mr); err != nil {
 			return fmt.Errorf("fetching merge request %d %s failed: %w", mr.ID, mr.Title, err)
 		}
-	}
-
-	// merging the merging requests
-	var mergeRefs []merger.MergeRef
-	for _, mr := range mrs {
 		mergeRefs = append(mergeRefs, mr.MergeRef())
 	}
 
-	merger := merger.New(gd)
-	if err := merger.MergeBranches(mergeRefs); err != nil {
+	m := merger.New(gd)
+	if err := m.MergeBranches(mergeRefs); err != nil {
 		return fmt.Errorf("merge branches: %w", err)
 	}
 
@@ -133,8 +120,13 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 
-	if err := MergexpFinalCommit(ctx, gd, shaExp); err != nil {
+	if err := MergexpFinalCommit(gd, shaExp); err != nil {
 		return fmt.Errorf("final commit: %w", err)
+	}
+
+	if cmd.Bool(flags.NoDeploy) {
+		slog.Info("Skipping deployment")
+		return nil
 	}
 
 	// branch MUST be force pushed
@@ -143,17 +135,11 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("push to GitLab failed: %w", err)
 	}
 
-	test1URL := cmd.String(flags.Test1URL)
-	slog.Info("push to TEST1", "url", test1URL)
-	if err := gd.Command("git", "push", "-f", test1URL, Experimental+":"+Demo).Run(); err != nil {
-		return fmt.Errorf("push to TEST1 environment failed: %w", err)
-	}
-
-	if test2URL := cmd.String(flags.Test2URL); test2URL != "" {
-		slog.Info("push to TEST2", "url", test2URL)
-		if err := gd.Command("git", "push", "-f", test2URL, Experimental+":"+DemoTest2).Run(); err != nil {
-			return fmt.Errorf("push to TEST2 environment failed: %w", err)
+	if test1URL := cmd.String(flags.Test1URL); test1URL != "" {
+		if err := gd.Command("git", "push", "-f", test1URL, Experimental+":"+Demo).Run(); err != nil {
+			return fmt.Errorf("push to TEST1 environment failed: %w", err)
 		}
 	}
+
 	return nil
 }
