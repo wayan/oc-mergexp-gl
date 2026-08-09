@@ -22,36 +22,51 @@ var (
 
 // deployHotfixReleaseMessage creates new empty commit with changes from previous release
 func deployHotfixReleaseMessage(gd *gitdir.Dir, newRelease, prevRelease, newTag string) (string, error) {
-	cmd := gd.Command("git", "log", "--merges", `--pretty=format:%x00%h%x00%s%x00%B%x00`, prevRelease+".."+newRelease)
-	out, err := cmd.Output()
+	mergeSHAs, err := cmdLines(gd.Command("git", "rev-list", "--merges", prevRelease+".."+newRelease))
 	if err != nil {
 		return "", err
 	}
+	if mergeSHAs == nil {
+		return "", nil
+	}
+
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Release %s\n\nChangelog:\n", newTag)
-	for parts := strings.Split(string(out), "\x00"); len(parts) >= 4; parts = parts[4:] {
-		// index 0 is ignored it is either empty string or new line
-		if line := deployHotfixReleaseMessageLine(parts[1], parts[2], parts[3]); line != "" {
+	for _, sha := range mergeSHAs {
+		// for every sha I use second parent (commit message) subject
+		topicSHA, err := cmdLine(gd.Command("git", "rev-parse", "--short", sha+"^2"))
+		if err != nil {
+			return "", err
+		}
+
+		subject, err := cmdLine(gd.Command("git", "show", "-s", "--format=%s", sha+"^2"))
+		if err != nil {
+			return "", err
+		}
+
+		mergeBody, err := gd.Command("git", "show", "-s", "--format=%B", sha).Output()
+		if err != nil {
+			return "", err
+		}
+
+		if line := deployHotfixReleaseMessageLine(topicSHA, subject, string(mergeBody)); line != "" {
 			fmt.Fprintln(&sb, line)
 		}
 	}
+
 	return sb.String(), nil
 }
 
-func deployHotfixReleaseMessageLine(hash, subject, body string) string {
+func deployHotfixReleaseMessageLine(sha, subject, mergeBody string) string {
 	// if there is line starting with OMCTR- we use it as subject
-	if matches := omctrRe.FindStringSubmatch(body); matches != nil {
-		subject = matches[1]
-	}
-
-	if matches := mergeReqRe.FindStringSubmatch(body); matches != nil {
+	if matches := mergeReqRe.FindStringSubmatch(mergeBody); matches != nil {
 		const baseUrl = "https://gitlab.services.itc.st.sk"
 		//	* 28e6b06f4 OMCTR-14357: HOTFIX - zakládání GP do PK - xml set [b2btmcz/gts-ocp!35] https://gitlab.services.itc.st.sk/b2btmcz/gts-ocp/-/merge_requests/35
 		url := fmt.Sprintf("%s/%s/-/merge_requests/%s", baseUrl, matches[2], matches[3])
-		return fmt.Sprintf("* %s %s [%s] %s", hash, subject, matches[1], url)
+		return fmt.Sprintf("* %s %s [%s] %s", sha, subject, matches[1], url)
 	}
 	// without merge request
-	return fmt.Sprintf("* %s %s", hash, subject)
+	return fmt.Sprintf("* %s %s", sha, subject)
 }
 
 func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
@@ -73,144 +88,139 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	sshURL := cmd.String(flags.TargetProjectSSHURL)
-	masterSHA, err := git.LsRemote(gd, sshURL, Master)
+	productionBranch := cmd.String(flags.ProductionBranch)
+	developBranch := cmd.String(flags.DevelopBranch)
+	productionURL := cmd.String(flags.ProductionURL)
+
+	masterSHA, err := fetchRef(gd, sshURL, Master)
 	if err != nil {
 		return err
 	}
 
-	if err := fetchSHA(gd, sshURL, masterSHA); err != nil {
-		return err
-	}
+	type remotePush struct{ repo, refspec string }
+	var pushList []remotePush
 
-	tag, err := git.HighestVersionTag(gd, sshURL)
+	newMasterSHA, newTag, err := buildMaster(gd, sshURL, masterSHA)
 	if err != nil {
 		return err
 	}
 
-	if tag == nil {
-		return errors.New("missing highest tag")
+	if newMasterSHA != masterSHA {
+		pushList = append(pushList, remotePush{sshURL, newMasterSHA + ":refs/heads/" + Master}, remotePush{sshURL, newMasterSHA + ":refs/tags/" + newTag})
 	}
 
-	// the local tag may not be set, so I create it locally with force
-	if err := gd.Command("git", "tag", "-f", tag.String(), tag.SHA).Run(); err != nil {
-		// creating forcefully the local tag regardless it was bumped
-		return err
-	}
-
-	if tag.SHA == masterSHA {
-		slog.Info("master was already tagged by the highest version", "tag", tag.String())
-	} else {
-		// we create local master
-		if err := gd.StartExperimentalBranch(Master, masterSHA); err != nil {
-			return err
-		}
-
-		prevRelease := tag.String()
-		tag.Patch++
-		msg, err := deployHotfixReleaseMessage(gd, masterSHA, prevRelease, tag.String())
+	// harmonization of develop branch, merging second parent of the original masterSHA
+	// works for OCP only
+	if developBranch != "" {
+		newDevelopSHA, err := buildDevelop(gd, sshURL, masterSHA, developBranch)
 		if err != nil {
 			return err
 		}
-
-		// create empty release commit
-		if err := gd.Command("git", "commit", "-m", msg, "--allow-empty").Run(); err != nil {
-			return err
-		}
-
-		out, err := gd.Command("git", "rev-parse", "HEAD").Output()
-		if err != nil {
-			return err
-		}
-
-		// new master
-		origMasterSHA := masterSHA
-		masterSHA = strings.TrimSpace(string(out))
-
-		slog.Info("tagging master", "tag", tag.String())
-		if err := gd.Command("git", "tag", "-f", tag.String(), masterSHA).Run(); err != nil {
-			// creating forcefully the local tag regardless it was bumped
-			return err
-		}
-
-		// pushing new master back to GitLab
-		if err := gd.Command("git", "push", sshURL, masterSHA+":"+Master).Run(); err != nil {
-			return err
-		}
-
-		// pushing tag to gitLab
-		if err := gd.Command("git", "push", sshURL, tag.String()).Run(); err != nil {
-			return err
-		}
-
-		// harmonization of develop branch, merging second parent of the original masterSHA
-		// works for OCP only
-		if developBranch := cmd.String(flags.DevelopBranch); developBranch != "" {
-			if err := harmonizeDevelop(gd, sshURL, origMasterSHA, developBranch); err != nil {
-				return err
-			}
-		}
+		pushList = append(pushList, remotePush{sshURL, newDevelopSHA + ":refs/heads/" + developBranch})
 	}
 
 	// pushing to production branch for deploy
 	// OCP pushes to sshURL productionBranch
 	// Cow pushes to productionURL (different from sshURL)
-	productionBranch := cmd.String(flags.ProductionBranch)
-	refspec := masterSHA + ":refs/heads/" + productionBranch
-	if productionURL := cmd.String(flags.ProductionURL); productionURL != "" {
-		// cow
-		if err := gd.Command("git", "push", productionURL, tag.String()).Run(); err != nil {
-			return err
-		}
-		if err := gd.Command("git", "push", productionURL, refspec).Run(); err != nil {
-			return err
-		}
+	if productionURL != "" {
+		// cow we push to production tag + branch
+		pushList = append(pushList, remotePush{productionURL, newMasterSHA + ":refs/heads/" + productionBranch},
+			remotePush{productionURL, newMasterSHA + ":refs/tags/" + newTag},
+		)
 	} else {
 		// ocp - tags were already pushed
-		if err := gd.Command("git", "push", sshURL, refspec).Run(); err != nil {
-			return err
+		pushList = append(pushList, remotePush{sshURL, newMasterSHA + ":refs/heads/" + productionBranch})
+	}
+
+	// pushing
+	for _, p := range pushList {
+		if err := gd.Command("git", "push", p.repo, p.refspec).Run(); err != nil {
+			return fmt.Errorf("git push %s %s: %w", p.repo, p.refspec, err)
 		}
 	}
 
 	return nil
 }
 
-func harmonizeDevelop(gd *gitdir.Dir, sshURL, masterSHA, developBranch string) error {
-	// fetching HEAD^2
-	out, err := gd.Command("git", "rev-parse", "--verify", "-q", masterSHA+"^2").Output()
+func buildMaster(gd *gitdir.Dir, sshURL, masterSHA string) (newMasterSHA, newTag string, err error) {
+	var tag *git.VersionTag
+
+	if tag, err = git.HighestVersionTag(gd, sshURL); err != nil {
+		return
+	}
+	if tag == nil {
+		err = errors.New("missing highest tag")
+		return
+	}
+
+	if tag.SHA == masterSHA {
+		slog.Info("master was already tagged by the highest version", "tag", tag.String())
+		return masterSHA, tag.String(), nil
+	}
+
+	// local master
+	if err = gd.Command("git", "checkout", "-q", "-B", Master, masterSHA).Run(); err != nil {
+		return
+	}
+
+	prevRelease := tag.String()
+	tag.Patch++
+	newTag = tag.String()
+	var msg string
+	if msg, err = deployHotfixReleaseMessage(gd, masterSHA, prevRelease, newTag); err != nil {
+		return
+	}
+
+	// create summary empty release commit
+	if err = gd.Command("git", "commit", "-m", msg, "--allow-empty").Run(); err != nil {
+		return
+	}
+
+	// new master SHA
+	newMasterSHA, err = cmdLine(gd.Command("git", "rev-parse", "HEAD"))
 	if err != nil {
-		return fmt.Errorf("master SHA (%s) apparently has no second parent, nothing to merge to develop", masterSHA)
-	}
-	secondParentSHA := strings.TrimSpace(string(out))
-	developSHA, err := git.LsRemote(gd, sshURL, developBranch)
-	if err != nil {
-		return fmt.Errorf("ls-remote %s: %w", developBranch, err)
+		return
 	}
 
-	// fetching the tag
-	if err := gd.Command("git", "fetch", sshURL, developSHA).Run(); err != nil {
-		return err
-	}
-	slog.Info("secondParent", "sha", secondParentSHA)
-	if err := gd.Command("git", "merge-base", "--is-ancestor", secondParentSHA, developSHA).Run(); err == nil {
-		slog.Info("develop already contains second parent of master")
-		return nil
-	}
+	slog.Info("tagging master with new version", "tag", newTag)
+	return
+}
 
-	// branch has different name
-	localBranch := developBranch + "-tmp"
-	if err := gd.StartExperimentalBranch(localBranch, developSHA); err != nil {
-		return err
+func buildDevelop(gd *gitdir.Dir, sshURL, masterSHA, developBranch string) (newDevelopSHA string, err error) {
+	var developSHA string
+	if developSHA, err = fetchRef(gd, sshURL, developBranch); err != nil {
+		return
 	}
 
-	if err := gd.Command("git", "merge", "--no-ff", "-m", "harmonization of master with develop", secondParentSHA).Run(); err != nil {
-		return fmt.Errorf("merge of second parent failed: %w", err)
+	// merging topics
+	var mergeSHAs []string
+	if mergeSHAs, err = cmdLines(gd.Command("git", "rev-list", "--merges", developSHA+".."+masterSHA)); err != nil {
+		return
+	}
+	if mergeSHAs == nil {
+		// nothing to merge
+		newDevelopSHA = developSHA
+		return
 	}
 
-	// pushing the develop back
-	if err := gd.Command("git", "push", sshURL, localBranch+":"+developBranch).Run(); err != nil {
-		return fmt.Errorf("push to develop failed: %w", err)
+	// starting local branch
+	if err = gd.Command("git", "checkout", "-q", "-B", developBranch, developSHA).Run(); err != nil {
+		return
 	}
 
-	return nil
+	for _, sha := range mergeSHAs {
+		// for every sha I merge seconde parent to merge, but I use complete merge message
+		var mergeBody []byte
+		if mergeBody, err = gd.Command("git", "show", "-s", "--format=%B", sha).Output(); err != nil {
+			return
+		}
 
+		if err = gd.Command("git", "merge", "--no-ff", "-m", string(mergeBody), sha+"^2").Run(); err != nil {
+			return
+		}
+
+	}
+
+	newDevelopSHA, err = cmdLine(gd.Command("git", "rev-parse", "HEAD"))
+	return
 }

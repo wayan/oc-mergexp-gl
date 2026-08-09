@@ -46,6 +46,10 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 				Value:   CowProdURL,
 				Sources: cli.EnvVars(varPrefix + "PRODUCTION_URL"),
 			},
+		)
+	}
+	if s == OCP {
+		flgs = append(flgs,
 			&cli.StringFlag{
 				Name:  flags.DevelopBranch,
 				Usage: "into this branch we merge the second parent of master",
