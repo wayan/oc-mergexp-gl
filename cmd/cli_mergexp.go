@@ -61,7 +61,7 @@ func (s System) CliMergexp() (*cli.Command, error) {
 			Sources: cli.EnvVars(varPrefix + "DEPLOY_KEY"),
 		},
 		&cli.BoolFlag{
-			Name:  flags.NoDeploy,
+			Name:  flags.DryRun,
 			Usage: "Skips deployment, only builds experimental",
 		},
 	}

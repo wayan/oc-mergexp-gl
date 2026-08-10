@@ -37,6 +37,7 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	if privateToken == "" {
 		return errors.New("no private token for access to GitLab REST API")
 	}
+
 	deployKey := cmd.String(flags.DeployKey)
 	if _, err := os.Stat(deployKey); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("file %s with deployment key does not exist, either create it or set different name (see deploy-key option)", deployKey)
@@ -70,10 +71,6 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 
 	slog.Info("Merging pull requests")
 	startBranch := cmd.String(flags.StartBranch)
-	sha, err := gc.BranchSHA(ctx, targetProjectID, startBranch)
-	if err != nil {
-		return err
-	}
 
 	sshURL, err := gc.ProjectSSHUrl(ctx, targetProjectID)
 	if err != nil {
@@ -88,11 +85,12 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("creating fetch workdir: %w", err)
 	}
 	gdFetch.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -o ControlMaster=no -o BatchMode=yes -o IdentitiesOnly=yes -i "+deployKey)
-	if err := fetchSHA(gdFetch, sshURL, sha); err != nil {
+	sha, err := fetchRef(gdFetch, sshURL, startBranch)
+	if err != nil {
 		return err
 	}
 
-	if err := gd.StartExperimentalBranch(Experimental, sha); err != nil {
+	if err := gd.Command("git", "checkout", "-q", "-B", Experimental, sha).Run(); err != nil {
 		return err
 	}
 
@@ -110,36 +108,29 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	// trying to fetch of the last experimental for creation of final commit
-	shaExp, err := gc.BranchSHA(ctx, targetProjectID, Experimental)
+	shaExp, err := remoteSHAOptional(gd, sshURL, Experimental)
 	if err != nil {
 		return err
-	}
-	if shaExp != "" {
-		if err := fetchSHA(gd, sshURL, shaExp); err != nil {
-			return err
-		}
 	}
 
 	if err := MergexpFinalCommit(gd, shaExp); err != nil {
 		return fmt.Errorf("final commit: %w", err)
 	}
 
-	if cmd.Bool(flags.NoDeploy) {
-		slog.Info("Skipping deployment")
-		return nil
+	newExpSHA, err := cmdLine(gd.Command("git", "rev-parse", "HEAD"))
+	if err != nil {
+		return err
 	}
 
 	// branch MUST be force pushed
-	slog.Info("push to GitLab", "url", sshURL)
-	if err := gd.Command("git", "push", "-f", sshURL, Experimental).Run(); err != nil {
-		return fmt.Errorf("push to GitLab failed: %w", err)
+	pushList := []remotePush{
+		newForcePush(sshURL, newExpSHA+":refs/heads/"+Experimental),
 	}
 
 	if test1URL := cmd.String(flags.Test1URL); test1URL != "" {
-		if err := gd.Command("git", "push", "-f", test1URL, Experimental+":"+Demo).Run(); err != nil {
-			return fmt.Errorf("push to TEST1 environment failed: %w", err)
-		}
+		pushList = append(pushList, newForcePush(test1URL, newExpSHA+":refs/heads/"+Demo))
 	}
 
-	return nil
+	// pushing
+	return executePushes(gd, pushList, cmd.Bool(flags.DryRun))
 }

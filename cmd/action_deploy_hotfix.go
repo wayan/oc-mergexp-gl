@@ -93,7 +93,6 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	type remotePush struct{ repo, refspec string }
 	var pushList []remotePush
 
 	newMasterSHA, newTag, err := buildMaster(gd, targetURL, masterSHA)
@@ -102,7 +101,7 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if newMasterSHA != masterSHA {
-		pushList = append(pushList, remotePush{targetURL, newMasterSHA + ":refs/heads/" + Master}, remotePush{targetURL, newMasterSHA + ":refs/tags/" + newTag})
+		pushList = append(pushList, newPush(targetURL, newMasterSHA+":refs/heads/"+Master), newPush(targetURL, newMasterSHA+":refs/tags/"+newTag))
 	}
 
 	// harmonization of develop branch, merging second parent of the original masterSHA
@@ -113,7 +112,7 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 		if newDevelopSHA != developSHA {
-			pushList = append(pushList, remotePush{targetURL, newDevelopSHA + ":refs/heads/" + developBranch})
+			pushList = append(pushList, newPush(targetURL, newDevelopSHA+":refs/heads/"+developBranch))
 		}
 	}
 
@@ -122,27 +121,16 @@ func ActionDeployHotfix(ctx context.Context, cmd *cli.Command) error {
 	// Cow pushes to productionURL (different from targetURL)
 	if productionURL != "" {
 		// cow we push to production tag + branch
-		pushList = append(pushList, remotePush{productionURL, newMasterSHA + ":refs/heads/" + productionBranch},
-			remotePush{productionURL, newMasterSHA + ":refs/tags/" + newTag},
+		pushList = append(pushList, newPush(productionURL, newMasterSHA+":refs/heads/"+productionBranch),
+			newPush(productionURL, newMasterSHA+":refs/tags/"+newTag),
 		)
 	} else {
 		// ocp - tags pushed above if master was bumped
-		pushList = append(pushList, remotePush{targetURL, newMasterSHA + ":refs/heads/" + productionBranch})
+		pushList = append(pushList, newPush(targetURL, newMasterSHA+":refs/heads/"+productionBranch))
 	}
 
 	// pushing
-	dryRun := cmd.Bool(flags.DryRun)
-	for _, p := range pushList {
-		if dryRun {
-			slog.Info("dry-run: git push", "repo", p.repo, "refspec", p.refspec)
-			continue
-		}
-		if err := gd.Command("git", "push", p.repo, p.refspec).Run(); err != nil {
-			return fmt.Errorf("git push %s %s: %w", p.repo, p.refspec, err)
-		}
-	}
-
-	return nil
+	return executePushes(gd, pushList, cmd.Bool(flags.DryRun))
 }
 
 func buildMaster(gd *gitdir.Dir, targetURL, masterSHA string) (newMasterSHA, newTag string, err error) {

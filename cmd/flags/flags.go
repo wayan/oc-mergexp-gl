@@ -13,8 +13,6 @@ const (
 	ProductionURL       = "production-url"
 	ProductionBranch    = "production-branch"
 	TargetRepoURL = "target-repo-url"
-	NoDeploy            = "no-deploy"
-
 	// branch which will be harmonized by merging master^2
 	DevelopBranch = "develop-branch"
 
