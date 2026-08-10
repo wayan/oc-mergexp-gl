@@ -19,6 +19,10 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 	varPrefix := ocpCowValue(s, "OCP_DEPLOYHOTFIX_", "COW_DEPLOYHOTFIX_")
 	serviceName := ocpCowValue(s, "ocp-deployhotfix-gl", "cow-deployhotfix-gl")
 	flgs := []cli.Flag{
+		&cli.BoolFlag{
+			Name:  flags.DryRun,
+			Usage: "print push commands instead of executing them",
+		},
 		&cli.StringFlag{
 			Name:    flags.Workdir,
 			Usage:   "The directory with git repo where the actions are run",
@@ -26,9 +30,9 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 			Sources: cli.EnvVars(varPrefix + "DIR"),
 		},
 		&cli.StringFlag{
-			Name:    flags.TargetProjectSSHURL,
-			Usage:   "GitLab REST API URL",
-			Value:   ocpCowValue(s, OCPTargetProjectSSHURL, CowTargetProjectSSHURL),
+			Name:    flags.TargetRepoURL,
+			Usage:   "URL of the target GitLab repo",
+			Value:   ocpCowValue(s, OCPTargetRepoURL, CowTargetRepoURL),
 			Sources: cli.EnvVars(varPrefix + "GITLAB_SSHURL"),
 		},
 		&cli.StringFlag{
@@ -51,9 +55,10 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 	if s == OCP {
 		flgs = append(flgs,
 			&cli.StringFlag{
-				Name:  flags.DevelopBranch,
-				Usage: "into this branch we merge the second parent of master",
-				Value: Develop,
+				Name:    flags.DevelopBranch,
+				Usage:   "branch to which missing topic branches from master are merged",
+				Value:   Develop,
+				Sources: cli.EnvVars(varPrefix + "DEVELOP_BRANCH"),
 			},
 		)
 	}
@@ -61,9 +66,8 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 	return &cli.Command{
 		Version:        Version,
 		Name:           serviceName,
-		Usage:          "bumping the tag and pushing the master branch from GitLab to production",
+		Usage:          "bumping up the version tag and pushing the master branch from GitLab to production",
 		Flags:          flgs,
-		DefaultCommand: "build",
 		Action:         ActionDeployHotfix,
 	}, nil
 }

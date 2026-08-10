@@ -12,9 +12,11 @@ const (
 	SkipMergeRequests   = "skip-merge-requests"
 	ProductionURL       = "production-url"
 	ProductionBranch    = "production-branch"
-	TargetProjectSSHURL = "target-project-ssh-url"
+	TargetRepoURL = "target-repo-url"
 	NoDeploy            = "no-deploy"
 
 	// branch which will be harmonized by merging master^2
 	DevelopBranch = "develop-branch"
+
+	DryRun = "dry-run"
 )

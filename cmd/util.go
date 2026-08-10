@@ -8,7 +8,8 @@ import (
 	"github.com/wayan/mergeexp/gitdir"
 )
 
-// cmdLines runs cmd and returns its output split into non-empty lines.
+// cmdLines runs cmd and returns its output split into lines, trimming trailing
+// \r from each line. Returns nil if the output is empty.
 // The command string is included in any error message.
 func cmdLines(cmd *exec.Cmd) ([]string, error) {
 	out, err := cmd.Output()
@@ -26,17 +27,18 @@ func cmdLines(cmd *exec.Cmd) ([]string, error) {
 	return lines, nil
 }
 
-// remoteSHA returns the commit SHA for the given ref (branch or tag) at the remote repo URL.
-func remoteSHA(gd *gitdir.Dir, url, ref string) (string, error) {
-	line, err := cmdLine(gd.Command("git", "ls-remote", url, ref))
+// cmdLine runs cmd and returns its first output line.
+// Returns an error if the command fails or produces no output.
+// The command string is included in any error message.
+func cmdLine(cmd *exec.Cmd) (string, error) {
+	lines, err := cmdLines(cmd)
 	if err != nil {
 		return "", err
 	}
-	sha, _, found := strings.Cut(line, "\t")
-	if !found {
-		return "", fmt.Errorf("git ls-remote %s %s: unexpected output: %q", url, ref, line)
+	if len(lines) == 0 {
+		return "", fmt.Errorf("%s: no output", cmd.String())
 	}
-	return sha, nil
+	return lines[0], nil
 }
 
 // remoteSHAOptional returns the SHA for the given ref at the remote URL,
@@ -56,6 +58,19 @@ func remoteSHAOptional(gd *gitdir.Dir, url, ref string) (string, error) {
 	return sha, nil
 }
 
+// remoteSHA returns the SHA for the given ref at the remote URL.
+// Returns an error if the ref does not exist.
+func remoteSHA(gd *gitdir.Dir, url, ref string) (string, error) {
+	sha, err := remoteSHAOptional(gd, url, ref)
+	if err != nil {
+		return "", err
+	}
+	if sha == "" {
+		return "", fmt.Errorf("git ls-remote %s %s: ref not found", url, ref)
+	}
+	return sha, nil
+}
+
 // fetchRef resolves the SHA for the given ref at the remote URL and fetches it locally.
 // Returns the resolved SHA.
 func fetchRef(gd *gitdir.Dir, url, ref string) (string, error) {
@@ -69,30 +84,16 @@ func fetchRef(gd *gitdir.Dir, url, ref string) (string, error) {
 	return sha, nil
 }
 
-func fetchSHA(wd *gitdir.Dir, sshURL, sha string) error {
-	if wd.ShaExists(sha) {
+func fetchSHA(gd *gitdir.Dir, sshURL, sha string) error {
+	if gd.ShaExists(sha) {
 		// already exists
 		return nil
 	}
-	if err := wd.Command("git", "fetch", sshURL, sha).Run(); err != nil {
+	if err := gd.Command("git", "fetch", sshURL, sha).Run(); err != nil {
 		return fmt.Errorf("fetching %q %q: %w", sshURL, sha, err)
 	}
-	if !wd.ShaExists(sha) {
+	if !gd.ShaExists(sha) {
 		return fmt.Errorf("SHA not available after fetch")
 	}
 	return nil
-}
-
-// cmdLine runs cmd and returns its first output line (trimmed).
-// Returns an error if the command fails or produces no output.
-// The command string is included in any error message.
-func cmdLine(cmd *exec.Cmd) (string, error) {
-	lines, err := cmdLines(cmd)
-	if err != nil {
-		return "", err
-	}
-	if len(lines) == 0 {
-		return "", fmt.Errorf("%s: no output", cmd.String())
-	}
-	return lines[0], nil
 }
