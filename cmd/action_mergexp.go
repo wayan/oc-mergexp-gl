@@ -85,12 +85,12 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("creating fetch workdir: %w", err)
 	}
 	gdFetch.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -o ControlMaster=no -o BatchMode=yes -o IdentitiesOnly=yes -i "+deployKey)
-	sha, err := fetchRef(gdFetch, sshURL, startBranch)
+
+	shaStart, err := fetchRef(gdFetch, sshURL, startBranch)
 	if err != nil {
 		return err
 	}
-
-	if err := gd.Command("git", "checkout", "-q", "-B", Experimental, sha).Run(); err != nil {
+	if err := gd.Command("git", "checkout", "-q", "-B", Experimental, shaStart).Run(); err != nil {
 		return err
 	}
 
@@ -112,6 +112,13 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	if shaExp != "" {
+		if err := fetchSHA(gd, sshURL, shaExp); err != nil {
+			return err
+		}
+	}
+
+	slog.Info("shaExp", "sha", shaExp, "sshRL", sshURL, "Experimental", Experimental)
 
 	if err := MergexpFinalCommit(gd, shaExp); err != nil {
 		return fmt.Errorf("final commit: %w", err)
