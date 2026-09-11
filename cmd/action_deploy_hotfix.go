@@ -154,7 +154,7 @@ func buildMaster(gd *gitdir.Dir, targetURL, masterSHA string) (newMasterSHA, new
 		return
 	}
 
-	prevRelease := tag.String()
+	prevRelease := tag.SHA
 	tag.Patch++
 	newTag = tag.String()
 	var msg string
