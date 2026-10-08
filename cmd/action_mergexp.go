@@ -134,10 +134,6 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 		newForcePush(sshURL, newExpSHA+":refs/heads/"+Experimental),
 	}
 
-	if test1URL := cmd.String(flags.Test1URL); test1URL != "" {
-		pushList = append(pushList, newForcePush(test1URL, newExpSHA+":refs/heads/"+Demo))
-	}
-
 	// pushing
 	return executePushes(gd, pushList, cmd.Bool(flags.DryRun))
 }

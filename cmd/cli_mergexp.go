@@ -65,14 +65,6 @@ func (s System) CliMergexp() (*cli.Command, error) {
 			Usage: "Skips deployment, only builds experimental",
 		},
 	}
-	if s == Cow {
-		flgs = append(flgs,
-			&cli.StringFlag{
-				Name:  flags.Test1URL,
-				Usage: "URL of TEST1 environment",
-				Value: CowTest1URL,
-			})
-	}
 
 	return &cli.Command{
 		Version: Version,
