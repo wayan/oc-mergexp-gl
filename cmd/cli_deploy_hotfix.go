@@ -41,33 +41,19 @@ func (s System) CliDeployHotfix() (*cli.Command, error) {
 			Value:   ocpCowValue(s, OCPProductionBranch, CowProductionBranch),
 			Sources: cli.EnvVars(varPrefix + "PRODUCTION_BRANCH"),
 		},
-	}
-	if s == Cow {
-		flgs = append(flgs,
-			&cli.StringFlag{
-				Name:    flags.ProductionURL,
-				Usage:   "SSH URL to production environment",
-				Value:   CowProdURL,
-				Sources: cli.EnvVars(varPrefix + "PRODUCTION_URL"),
-			},
-		)
-	}
-	if s == OCP {
-		flgs = append(flgs,
-			&cli.StringFlag{
-				Name:    flags.DevelopBranch,
-				Usage:   "branch to which missing topic branches from master are merged",
-				Value:   Develop,
-				Sources: cli.EnvVars(varPrefix + "DEVELOP_BRANCH"),
-			},
-		)
+		&cli.StringFlag{
+			Name:    flags.DevelopBranch,
+			Usage:   "branch to which missing topic branches from master are merged",
+			Value:   Develop,
+			Sources: cli.EnvVars(varPrefix + "DEVELOP_BRANCH"),
+		},
 	}
 
 	return &cli.Command{
-		Version:        Version,
-		Name:           serviceName,
-		Usage:          "bumping up the version tag and pushing the master branch from GitLab to production",
-		Flags:          flgs,
-		Action:         ActionDeployHotfix,
+		Version: Version,
+		Name:    serviceName,
+		Usage:   "bumping up the version tag and pushing the master branch from GitLab to production",
+		Flags:   flgs,
+		Action:  ActionDeployHotfix,
 	}, nil
 }

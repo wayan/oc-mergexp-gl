@@ -9,10 +9,8 @@ const (
 
 	GitLabAPIURL = "https://gitlab.services.itc.st.sk/api/v4/"
 
-	CowProdURL = "cowboy@app-ocp.cz.tmo:~/deploy/git/Cow.git"
-
 	OCPProductionBranch = "production"
-	CowProductionBranch = "PRODUCTION"
+	CowProductionBranch = "production"
 
 	OCPDeploymentKeyName = "tmcz_deployment_key"
 
