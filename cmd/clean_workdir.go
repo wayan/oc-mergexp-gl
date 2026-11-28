@@ -54,7 +54,7 @@ func cleanWorkdir(workdir string) error {
 	}
 
 	slog.Info("initializing git in work dir", "dir", workdir)
-	if err := gd.GitInit(); err != nil {
+	if err := gitInit(gd); err != nil {
 		return withBackupInfo(err, backupDir)
 	}
 

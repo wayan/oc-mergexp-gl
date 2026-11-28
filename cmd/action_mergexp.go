@@ -52,7 +52,7 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	slog.Info("entering work dir", "dir", workdir)
-	if err := gd.GitInit(); err != nil {
+	if err := gitInit(gd); err != nil {
 		return err
 	}
 	if err := resetWorkdirOnBranch(gd, Experimental); err != nil {
