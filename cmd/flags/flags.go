@@ -15,6 +15,7 @@ const (
 	// branch which will be harmonized by merging master^2
 	DevelopBranch = "develop-branch"
 
-	DryRun   = "dry-run"
-	CleanDir = "clean-dir"
+	DryRun         = "dry-run"
+	CleanDir       = "clean-dir"
+	ResolveDeleted = "resolve-deleted"
 )

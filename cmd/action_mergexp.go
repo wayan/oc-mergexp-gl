@@ -109,6 +109,7 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	m := merger.New(gd)
+	m.ResolveDeleted = cmd.Bool(flags.ResolveDeleted)
 	if err := m.MergeBranches(mergeRefs); err != nil {
 		return fmt.Errorf("merge branches: %w", err)
 	}

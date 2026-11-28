@@ -68,6 +68,11 @@ func (s System) CliMergexp() (*cli.Command, error) {
 			Aliases: []string{"c"},
 			Usage:   "Instead of building experimental, clears the work dir and initializes git there again, keeps rr-cache (recorded conflict resolutions)",
 		},
+		&cli.BoolFlag{
+			Name:    flags.ResolveDeleted,
+			Aliases: []string{"d"},
+			Usage:   "Resolves deleted by us/deleted by them conflicts automatically, deletion wins",
+		},
 	}
 
 	return &cli.Command{
