@@ -33,6 +33,9 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 	if err := createDirIfNotExists(workdir); err != nil {
 		return err
 	}
+	if cmd.Bool(flags.CleanDir) {
+		return cleanWorkdir(workdir)
+	}
 	privateToken := cmd.String(flags.PrivateToken)
 	if privateToken == "" {
 		return errors.New("no private token for access to GitLab REST API")
@@ -50,6 +53,9 @@ func ActionMergexp(ctx context.Context, cmd *cli.Command) error {
 
 	slog.Info("entering work dir", "dir", workdir)
 	if err := gd.GitInit(); err != nil {
+		return err
+	}
+	if err := resetWorkdirOnBranch(gd, Experimental); err != nil {
 		return err
 	}
 

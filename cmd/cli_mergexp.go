@@ -27,10 +27,9 @@ func (s System) CliMergexp() (*cli.Command, error) {
 			Sources: cli.EnvVars(varPrefix + "DIR"),
 		},
 		&cli.StringFlag{
-			Name:     flags.PrivateToken,
-			Usage:    "Private token to access GitLab REST API",
-			Sources:  cli.EnvVars(varPrefix + "PRIVATE_TOKEN"),
-			Required: true,
+			Name:    flags.PrivateToken,
+			Usage:   "Private token to access GitLab REST API",
+			Sources: cli.EnvVars(varPrefix + "PRIVATE_TOKEN"),
 		},
 		&cli.IntFlag{
 			Name:    flags.TargetProjectID,
@@ -63,6 +62,11 @@ func (s System) CliMergexp() (*cli.Command, error) {
 		&cli.BoolFlag{
 			Name:  flags.DryRun,
 			Usage: "Skips deployment, only builds experimental",
+		},
+		&cli.BoolFlag{
+			Name:    flags.CleanDir,
+			Aliases: []string{"c"},
+			Usage:   "Instead of building experimental, clears the work dir and initializes git there again, keeps rr-cache (recorded conflict resolutions)",
 		},
 	}
 
